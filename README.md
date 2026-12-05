@@ -122,6 +122,13 @@ The crate-root golden surface now covers:
 
 ## Validation
 
+Every pull request reports a required fuzz result. Changes under `src/` or
+`fuzz/`, to the root `Cargo.toml`, or to the fuzz workflow and its gate scripts
+must pass all four fuzz targets. For unrelated changes, GitHub skips the
+matrix and reports success after checking the changed paths. A failed path
+comparison or an interrupted required run blocks merging. Scheduled and
+manual fuzz runs always exercise all four targets.
+
 From the repository root, run
 
 - `bash ./scripts/validate.sh`
