@@ -7,11 +7,10 @@ on:
   schedule:
     - cron: "17 3 * * 1" # weekly, Monday 03:17 UTC
   workflow_dispatch:
+  # A workflow-level path filter would leave the required result pending.
   pull_request:
-    paths:
-      - "src/**"
-      - "fuzz/**"
-      - ".github/workflows/fuzz.yml"
+    # Retargeting a PR can change its merge base without changing its head.
+    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
@@ -29,7 +28,26 @@ env:
   FUZZ_SECONDS: ${{ github.event_name == 'pull_request' && '60' || '300' }}
 
 jobs:
+  scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      needed: ${{ steps.paths.outputs.needed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 -B scripts/test_fuzz_gate.py
+      - id: paths
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 -B scripts/fuzz_gate.py scope >> "$GITHUB_OUTPUT"
+
   fuzz:
+    needs: scope
+    if: needs.scope.outputs.needed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -63,3 +81,20 @@ jobs:
           name: fuzz-artifacts-${{ matrix.target }}
           path: fuzz/artifacts/${{ matrix.target }}
           if-no-files-found: ignore
+
+  required:
+    name: Required fuzz result
+    needs: [scope, fuzz]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Require a successful matrix or a deliberate skip
+        env:
+          SCOPE: ${{ needs.scope.result }}
+          NEEDED: ${{ needs.scope.outputs.needed }}
+          MATRIX: ${{ needs.fuzz.result }}
+        run: python3 -B scripts/fuzz_gate.py check
